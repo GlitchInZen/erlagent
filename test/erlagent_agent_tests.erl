@@ -1,0 +1,205 @@
+%%%-------------------------------------------------------------------
+%% @doc Unit tests for erlagent_agent (loop) + tools, no network needed.
+%%
+%% The LLM call is replaced with a scripted stub so the agent loop is
+%% exercised deterministically.
+%% @end
+%%%-------------------------------------------------------------------
+-module(erlagent_agent_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+%%%===================================================================
+%%% Setup: start the tools registry (the app isn't booted under eunit)
+%%%===================================================================
+
+all_test_() ->
+    {setup,
+     fun setup_tools/0,
+     fun teardown_tools/1,
+     [fun single_tool_call/0,
+      fun parallel_tool_calls/0,
+      fun no_tool_call/0,
+      fun max_iterations/0,
+      fun unknown_tool/0,
+      fun calculator/0,
+      fun registry_adhoc/0,
+      fun registry_module_schema/0]}.
+
+setup_tools() ->
+    {ok, Pid} = erlagent_tools:start_link(),
+    [erlagent_tools:register(M) || M <- [erlagent_tool_time,
+                                         erlagent_tool_calculator,
+                                         erlagent_tool_weather]],
+    Pid.
+
+teardown_tools(Pid) ->
+    gen_server:stop(Pid).
+
+%%%===================================================================
+%%% Agent loop: the model calls one tool, then answers.
+%%%===================================================================
+
+single_tool_call() ->
+    Script = [
+        {ok, assistant_with_tool_calls(
+               [{<<"call_1">>, <<"current_time">>, <<"{}">>}]),
+         <<"tool_calls">>},
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"It is now.">>},
+         <<"stop">>}
+    ],
+    {ok, Reply} = erlagent_agent:run(<<"what time is it?">>,
+                                     #{chat_fun => scripted(Script),
+                                       tools => [erlagent_tool_time]}),
+    ?assertEqual(<<"It is now.">>, Reply).
+
+%%%===================================================================
+%%% Agent loop: parallel tool calls in one round.
+%%%===================================================================
+
+parallel_tool_calls() ->
+    Script = [
+        {ok, assistant_with_tool_calls(
+               [{<<"call_a">>, <<"calculator">>,
+                 <<"{\"expression\":\"345*12\"}">>},
+                {<<"call_b">>, <<"get_weather">>,
+                 <<"{\"city\":\"Paris\"}">>}]),
+         <<"tool_calls">>},
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"done">>},
+         <<"stop">>}
+    ],
+    put(events, []),
+    {ok, _} = erlagent_agent:run(
+        <<"compute things">>,
+        #{chat_fun => scripted(Script),
+          tools => [erlagent_tool_calculator, erlagent_tool_weather],
+          trace => fun(E) -> put(events, [E | get(events)]) end}),
+    Events = lists:reverse(get(events)),
+    %% The calculator and weather tools should both have been dispatched.
+    ?assert(lists:member({tool_result, <<"calculator">>,
+                          #{<<"result">> => 4140}}, Events)),
+    WeatherHit = lists:any(
+        fun({tool_result, <<"get_weather">>, R}) ->
+                maps:get(<<"city">>, R) =:= <<"Paris">>;
+           (_) -> false
+        end, Events),
+    ?assert(WeatherHit).
+
+%%%===================================================================
+%%% Agent loop: stops after final answer (no tools).
+%%%===================================================================
+
+no_tool_call() ->
+    Script = [{ok, #{<<"role">> => <<"assistant">>,
+                     <<"content">> => <<"hello">>}, <<"stop">>}],
+    {ok, Reply} = erlagent_agent:run(<<"hi">>, #{chat_fun => scripted(Script)}),
+    ?assertEqual(<<"hello">>, Reply).
+
+%%%===================================================================
+%%% Agent loop: respects max_iterations.
+%%%===================================================================
+
+max_iterations() ->
+    Loop = {ok, assistant_with_tool_calls(
+                  [{<<"call_x">>, <<"current_time">>, <<"{}">>}]),
+            <<"tool_calls">>},
+    Result = erlagent_agent:run(
+        <<"loop forever">>,
+        #{chat_fun => fun(_, _, _) -> Loop end,
+          tools => [erlagent_tool_time],
+          max_iterations => 3}),
+    ?assertMatch({error, {max_iterations_reached, 3}}, Result).
+
+%%%===================================================================
+%%% Unknown tool is surfaced to the model as an error, loop continues.
+%%%===================================================================
+
+unknown_tool() ->
+    Script = [
+        {ok, assistant_with_tool_calls(
+               [{<<"call_1">>, <<"nope">>, <<"{}">>}]),
+         <<"tool_calls">>},
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"sorry">>},
+         <<"stop">>}
+    ],
+    {ok, Reply} = erlagent_agent:run(<<"x">>, #{chat_fun => scripted(Script)}),
+    ?assertEqual(<<"sorry">>, Reply).
+
+%%%===================================================================
+%%% Calculator tool correctness.
+%%%===================================================================
+
+calculator() ->
+    Cases = [{<<"1 + 2">>, 3},
+             {<<"(345 * 12) + 7.5">>, 4147.5},
+             {<<"-5 + 3">>, -2},
+             {<<"100 / 4 / 5">>, 5.0},
+             {<<"2 * (3 + 4)">>, 14}],
+    [?assertEqual(Expected, result_for(Expr))
+     || {Expr, Expected} <- Cases],
+    %% Division by zero is surfaced as an error.
+    ?assertMatch(#{<<"error">> := _},
+                 erlagent_tool_calculator:execute(#{<<"expression">> => <<"10 / 0">>})),
+    ?assertMatch(#{<<"error">> := _},
+                 erlagent_tool_calculator:execute(#{<<"expression">> => <<"1 +">>})),
+    ?assertMatch(#{<<"error">> := _},
+                 erlagent_tool_calculator:execute(#{<<"expression">> => <<"a b c">>})).
+
+%%%===================================================================
+%%% Tools registry.
+%%%===================================================================
+
+registry_adhoc() ->
+    Spec = #{name => <<"reverse">>,
+             description => <<"reverse a string">>,
+             parameters => #{<<"type">> => <<"object">>},
+             handler => fun(#{<<"text">> := T}) -> list_to_binary(lists:reverse(binary_to_list(T))) end},
+    ok = erlagent_tools:register(Spec),
+    ?assertEqual({ok, <<"dlroW">>},
+                 erlagent_tools:dispatch(<<"reverse">>, #{<<"text">> => <<"World">>})),
+    ?assertMatch([#{<<"function">> := #{<<"name">> := <<"reverse">>}} | _],
+                 erlagent_tools:schemas([<<"reverse">>])),
+    ok = erlagent_tools:unregister(<<"reverse">>).
+
+registry_module_schema() ->
+    S = erlagent_tool:schema(erlagent_tool_time),
+    ?assertEqual(<<"function">>, maps:get(<<"type">>, S)),
+    Inner = maps:get(<<"function">>, S),
+    ?assertEqual(<<"current_time">>, maps:get(<<"name">>, Inner)).
+
+%%%===================================================================
+%%% Helpers
+%%%===================================================================
+
+%% Returns a scripted chat function that yields the next response each call.
+scripted(Responses) ->
+    Holder = spawn(fun() -> holder(Responses) end),
+    fun(_Messages, _Tools, _Opts) ->
+        Holder ! {next, self()},
+        receive {resp, R} -> R end
+    end.
+
+holder([R | Rest]) ->
+    receive
+        {next, From} -> From ! {resp, R}, holder(Rest)
+    after 5000 -> ok
+    end;
+holder([]) ->
+    receive
+        {next, From} -> From ! {resp, {error, script_exhausted}}, holder([])
+    after 5000 -> ok
+    end.
+
+assistant_with_tool_calls(Calls) ->
+    ToolCalls = [#{<<"id">> => Id,
+                   <<"type">> => <<"function">>,
+                   <<"function">> => #{<<"name">> => Name,
+                                       <<"arguments">> => Args}}
+                 || {Id, Name, Args} <- Calls],
+    #{<<"role">> => <<"assistant">>,
+      <<"content">> => null,
+      <<"tool_calls">> => ToolCalls}.
+
+result_for(Expr) ->
+    #{<<"result">> := R} = erlagent_tool_calculator:execute(#{<<"expression">> => Expr}),
+    R.

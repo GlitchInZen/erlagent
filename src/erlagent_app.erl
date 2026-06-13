@@ -1,0 +1,25 @@
+%%%-------------------------------------------------------------------
+%% @doc erlagent public API
+%% @end
+%%%-------------------------------------------------------------------
+
+-module(erlagent_app).
+
+-behaviour(application).
+
+-export([start/2, stop/1]).
+
+start(_StartType, _StartArgs) ->
+    {ok, Sup} = erlagent_sup:start_link(),
+    %% Register the built-in demo tools so they are available out of the box.
+    lists:foreach(fun erlagent_tools:register/1,
+                  [erlagent_tool_time,
+                   erlagent_tool_calculator,
+                   erlagent_tool_weather]),
+    {ok, Sup}.
+
+stop(_State) ->
+    ok.
+
+
+%% internal functions
