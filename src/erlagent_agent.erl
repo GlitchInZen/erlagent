@@ -20,7 +20,7 @@
 %%%-------------------------------------------------------------------
 -module(erlagent_agent).
 
--export([run/2]).
+-export([run/2, resolve_chat_fun/1]).
 
 -define(DEFAULT_SYSTEM, <<"You are a helpful assistant. Use tools when they "
                            "are needed to answer accurately. When you have the "
@@ -28,11 +28,12 @@
 -define(DEFAULT_MAX_ITERATIONS, 8).
 
 %% Options understood here:
-%%   system, tools, max_iterations, chat_fun, trace
+%%   system, tools, max_iterations, chat_fun, provider, trace
 -type opts() :: #{
     system => binary(),
     tools => [binary() | module() | map()],
     max_iterations => pos_integer(),
+    provider => openai | ollama,
     chat_fun := fun(([map()], [map()] | undefined, map()) ->
                          {ok, map(), binary()} | {error, term()}),
     trace => fun((term()) -> ok)
@@ -46,7 +47,7 @@
 run(Prompt, Opts) ->
     System = maps:get(system, Opts, ?DEFAULT_SYSTEM),
     MaxIter = maps:get(max_iterations, Opts, ?DEFAULT_MAX_ITERATIONS),
-    ChatFun = maps:get(chat_fun, Opts, fun erlagent_openai:chat/3),
+    ChatFun = resolve_chat_fun(Opts),
     ToolRefs = maps:get(tools, Opts, []),
     ToolSchemas = case erlagent_tools:schemas(ToolRefs) of
                       [] -> undefined;
@@ -56,9 +57,32 @@ run(Prompt, Opts) ->
                 #{<<"role">> => <<"user">>, <<"content">> => Prompt}],
     loop(Messages, ToolSchemas, Opts, ChatFun, 0, MaxIter).
 
+%% @doc Resolve the chat function used by the loop from `Opts'. An explicit
+%% `chat_fun' wins; otherwise the `provider' option (or app env
+%% `{provider, ...}') selects a built-in backend (`ollama' or `openai',
+%% the default). Exposed for introspection and testing.
+-spec resolve_chat_fun(map()) -> fun(([map()], [map()] | undefined, map()) ->
+    {ok, map(), binary()} | {error, term()}).
+resolve_chat_fun(Opts) ->
+    case maps:find(chat_fun, Opts) of
+        {ok, Fun} when is_function(Fun, 3) ->
+            Fun;
+        error ->
+            case provider(Opts) of
+                ollama -> fun erlagent_ollama:chat/3;
+                _ -> fun erlagent_openai:chat/3
+            end
+    end.
+
 %%%===================================================================
 %%% Internal
 %%%===================================================================
+
+%% The active provider: explicit option wins, otherwise app env, else openai.
+provider(#{provider := Provider}) ->
+    Provider;
+provider(_) ->
+    application:get_env(erlagent, provider, openai).
 
 loop(Messages, ToolSchemas, Opts, ChatFun, Iter, MaxIter) ->
     trace(Opts, {request, Iter}),
@@ -111,7 +135,10 @@ execute_tool_call(ToolCall, Opts) ->
     #{<<"role">> => <<"tool">>,
       <<"tool_call_id">> => Id,
       <<"name">> => Name,
-      <<"content">> => json:encode(Result)}.
+      %% json:encode/1 returns iodata, not a binary. Flatten it so the
+      %% content is re-encoded as a JSON string (not iterated as an array)
+      %% when the whole conversation is serialized in the next round.
+      <<"content">> => iolist_to_binary(json:encode(Result))}.
 
 decode_args(ArgsJson) when is_binary(ArgsJson) ->
     try json:decode(ArgsJson)

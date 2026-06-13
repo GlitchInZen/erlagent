@@ -20,7 +20,7 @@ run() ->
     %% Built-in tools are registered automatically at app start, so we just
     %% chat. A trace function prints each step of the loop.
     Prompt = <<"What time is it in UTC, and what is (345 * 12) + 7.5? "
-               "Then tell me the weather in Paris.">>,
+               "Then tell me the weather in San Francisco.">>,
     Opts = #{trace => fun trace/1},
     erlagent:chat(Prompt, Opts).
 

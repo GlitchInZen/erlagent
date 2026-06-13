@@ -2,7 +2,9 @@ erlagent
 ========
 
 A small, **dependency-free** tool-using AI agent for Erlang/OTP 27, backed by
-the [OpenAI](https://platform.openai.com/) Chat Completions API.
+the [OpenAI](https://platform.openai.com/) Chat Completions API. It also
+ships a built-in provider for [Ollama](https://ollama.com) (local or remote),
+selected with a single option.
 
 It uses only what ships with OTP — the built-in `json` module for
 encoding/decoding and `httpc` (inets) + TLS for HTTP — so there are **no
@@ -112,7 +114,8 @@ API
 
 | Key | Meaning |
 | --- | --- |
-| `model` | OpenAI model id (default `gpt-4o-mini`). |
+| `model` | Model id (default `gpt-4o-mini`; `llama3.1` for Ollama). |
+| `provider` | Backend: `openai` (default) or `ollama`. |
 | `system` | System prompt. |
 | `tools` | List of tool names/modules/specs to expose (default: all). |
 | `max_iterations` | Cap on tool-call rounds (default 8). |
@@ -127,6 +130,7 @@ API
 | `erlagent` | Public API facade. |
 | `erlagent_agent` | The agent loop (LLM ↔ tools), bounded by `max_iterations`. |
 | `erlagent_openai` | OpenAI `/chat/completions` client (httpc + json). |
+| `erlagent_ollama` | Ollama client (local/remote); specializes the OpenAI-compatible defaults. |
 | `erlagent_tools` | Tool registry (gen_server + ETS). |
 | `erlagent_tool` | Tool behaviour. |
 | `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather` | Built-in demo tools. |
@@ -140,6 +144,7 @@ OpenAI-compatible endpoint.
 
 ```erlang
 {erlagent, [
+    {provider, openai},
     {model, <<"gpt-4o-mini">>},
     {base_url, <<"https://api.openai.com/v1">>},
     {temperature, 0.7},
@@ -147,3 +152,42 @@ OpenAI-compatible endpoint.
     {api_key, os:getenv("OPENAI_API_KEY")}
 ]}.
 ```
+
+Using Ollama
+------------
+
+[Ollama](https://ollama.com) exposes an OpenAI-compatible
+`/v1/chat/completions` endpoint, so the agent loop works with it unchanged.
+Pull a model and run the server, then select the `ollama` provider:
+
+```
+$ ollama pull llama3.1
+$ rebar3 shell
+> erlagent:chat(<<"What time is it and what is 345 * 12?">>,
+                #{provider => ollama}).
+```
+
+Per-call overrides (`base_url`, `model`, `temperature`, `max_tokens`, …)
+work exactly as for OpenAI. For a remote server, pass its URL (and a key if
+it is behind an authenticated proxy):
+
+```erlang
+Opts = #{provider => ollama,
+         base_url => <<"https://ollama.example.com/v1">>,
+         model => <<"qwen2.5">>},
+erlagent:chat(<<"hello">>, Opts).
+```
+
+Ollama defaults resolve in this order (first wins): the option, the matching
+app env key, an environment variable, then a built-in default.
+
+| Setting | Option | App env | Env var | Default |
+| --- | --- | --- | --- | --- |
+| base URL | `base_url` | `ollama_base_url` | `OLLAMA_HOST` | `http://localhost:11434/v1` |
+| model | `model` | `ollama_model` | `OLLAMA_MODEL` | `llama3.1` |
+| API key | `api_key` | `ollama_api_key` | — | *(none — local needs no key)* |
+
+`OLLAMA_HOST` may be given with or without a scheme and `/v1` suffix; both
+`127.0.0.1:11434` and `http://localhost:11434` are accepted. To make Ollama
+the default backend for every call, set `{provider, ollama}` in
+`config/sys.config`.

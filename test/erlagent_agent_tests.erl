@@ -24,7 +24,9 @@ all_test_() ->
       fun unknown_tool/0,
       fun calculator/0,
       fun registry_adhoc/0,
-      fun registry_module_schema/0]}.
+      fun registry_module_schema/0,
+      fun provider_resolution/0,
+      fun tool_content_reencodable/0]}.
 
 setup_tools() ->
     {ok, Pid} = erlagent_tools:start_link(),
@@ -166,6 +168,72 @@ registry_module_schema() ->
     ?assertEqual(<<"function">>, maps:get(<<"type">>, S)),
     Inner = maps:get(<<"function">>, S),
     ?assertEqual(<<"current_time">>, maps:get(<<"name">>, Inner)).
+
+%%%===================================================================
+%%% Provider selection: explicit chat_fun wins; otherwise `provider'
+%%% (option or app env) selects the backend.
+%%%===================================================================
+
+provider_resolution() ->
+    Override = fun(_, _, _) -> {ok, #{}, <<"stop">>} end,
+    application:unset_env(erlagent, provider),
+    %% Default backend is OpenAI.
+    ?assertEqual(fun erlagent_openai:chat/3,
+                 erlagent_agent:resolve_chat_fun(#{})),
+    %% Per-call provider option selects Ollama.
+    ?assertEqual(fun erlagent_ollama:chat/3,
+                 erlagent_agent:resolve_chat_fun(#{provider => ollama})),
+    %% Explicit chat_fun always wins, even with a provider set.
+    ?assertEqual(Override,
+                 erlagent_agent:resolve_chat_fun(
+                     #{provider => ollama, chat_fun => Override})),
+    %% App-level provider is honoured when no option is given.
+    application:set_env(erlagent, provider, ollama),
+    ?assertEqual(fun erlagent_ollama:chat/3,
+                 erlagent_agent:resolve_chat_fun(#{})),
+    application:unset_env(erlagent, provider).
+
+%%%===================================================================
+%%% Regression: tool message content must be re-encodable on the next
+%%% round. A tool returning a float used to crash json:encode/1 in round 2,
+%%% because json:encode/1 returns iodata (a list) which was then iterated
+%%% as a JSON array when the whole conversation was re-serialized. The
+%%% chat_fun here mimics the real client (erlagent_openai) by encoding the
+%%% full body before returning the scripted response.
+%%%===================================================================
+
+tool_content_reencodable() ->
+    %% Ad-hoc tool whose result contains a float — the value that yields
+    %% an improper iolist tail when JSON-encoded.
+    ok = erlagent_tools:register(
+        #{name => <<"floaty">>,
+          description => <<"return a float">>,
+          parameters => #{<<"type">> => <<"object">>},
+          handler => fun(_) -> #{<<"result">> => 4147.5} end}),
+    Script = [
+        {ok, assistant_with_tool_calls(
+               [{<<"c1">>, <<"floaty">>, <<"{}">>}]),
+         <<"tool_calls">>},
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"done">>},
+         <<"stop">>}
+    ],
+    Inner = scripted(Script),
+    %% Mimic erlagent_openai: serialize the whole request body before
+    %% answering. Throws (and fails the test) if any message — notably the
+    %% tool result — is not re-encodable.
+    EncodingFun = fun(Messages, Tools, _Opts) ->
+        _ = json:encode(#{<<"messages">> => Messages,
+                          <<"tools">> => case Tools of
+                                             undefined -> [];
+                                             _ -> Tools
+                                         end}),
+        Inner(Messages, Tools, _Opts)
+    end,
+    {ok, Reply} = erlagent_agent:run(<<"use floaty">>,
+                                     #{chat_fun => EncodingFun,
+                                       tools => [<<"floaty">>]}),
+    ?assertEqual(<<"done">>, Reply),
+    ok = erlagent_tools:unregister(<<"floaty">>).
 
 %%%===================================================================
 %%% Helpers

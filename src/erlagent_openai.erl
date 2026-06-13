@@ -40,11 +40,10 @@ chat(Messages, ToolSchemas, Opts) ->
     Url = <<(resolve(base_url, Opts, ?DEFAULT_BASE_URL))/binary,
             "/chat/completions">>,
     Body = body(Messages, ToolSchemas, Opts),
-    Headers = [{<<"content-type">>, <<"application/json">>},
-               {<<"authorization">>, <<"Bearer ", (api_key(Opts))/binary>>}],
+    Headers = headers(Opts),
     HttpOpts = http_options(),
     Options = [{body_format, binary}],
-    Request = {Url, Headers, <<"application/json">>, Body},
+    Request = {Url, Headers, "application/json", Body},
     case httpc:request(post, Request, HttpOpts, Options) of
         {ok, {{_, 200, _}, _, RespBody}} ->
             decode_choice(RespBody);
@@ -69,6 +68,17 @@ body(Messages, ToolSchemas, Opts) ->
                     _ -> WithTokens#{<<"tools">> => ToolSchemas}
                 end,
     json:encode(WithTools).
+
+%% Request headers: always send JSON; only send Authorization when a key
+%% is configured (e.g. local Ollama needs none). httpc requires header
+%% names and values to be strings (binaries yield {headers_error,
+%% invalid_field}), so values are converted to lists here.
+headers(Opts) ->
+    Base = [{"content-type", "application/json"}],
+    case api_key(Opts) of
+        <<>> -> Base;
+        Key -> [{"authorization", binary_to_list(<<"Bearer ", Key/binary>>)} | Base]
+    end.
 
 %% Add a key from Opts into the body only if present.
 maybe_put(Key, Map, Opts) ->
