@@ -16,7 +16,8 @@ start(_StartType, _StartArgs) ->
                   [erlagent_tool_time,
                    erlagent_tool_calculator,
                    erlagent_tool_weather,
-                   erlagent_tool_web_search]),
+                   erlagent_tool_web_search,
+                   erlagent_tool_write_file]),
     {ok, Sup}.
 
 stop(_State) ->

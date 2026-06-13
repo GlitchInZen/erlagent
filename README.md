@@ -133,7 +133,7 @@ API
 | `erlagent_ollama` | Ollama client (local/remote); specializes the OpenAI-compatible defaults. |
 | `erlagent_tools` | Tool registry (gen_server + ETS). |
 | `erlagent_tool` | Tool behaviour. |
-| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search` | Built-in tools. |
+| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search`, `erlagent_tool_write_file` | Built-in tools. |
 
 Configuration
 -------------
@@ -207,3 +207,32 @@ Point it at your instance with `{searx_base_url, ...}` in `config/sys.config`
 (default `http://searx`). The instance must have JSON output enabled — i.e.
 `json` appears in `search.formats` in SearxNG's `settings.yml`. The tool
 returns the top 5 results (title, url, snippet) per query.
+
+File access
+-----------
+
+The `write_file` tool lets the agent create and overwrite files on the
+local filesystem. It is registered automatically, so it works out of the
+box:
+
+```
+> erlagent:chat(<<"Write a short haiku to notes/haiku.txt">>).
+```
+
+Writes are **sandboxed** to a workspace root so the model can't clobber
+arbitrary system files. Configure it with `{file_root, ...}` in
+`config/sys.config`; the default is the current working directory. Paths
+are interpreted as relative to the root (a leading `/` is ignored), and
+`..` segments that would climb above the root are rejected. Parent
+directories are created automatically.
+
+```
+> erlagent_tool_write_file:execute(
+    #{<<"path">> => <<"notes/haiku.txt">>,
+      <<"content">> => <<"atoms fold softly\n">>}).
+#{<<"path">> => <<"notes/haiku.txt">>,<<"bytes">> => 18}
+```
+
+> **Note:** this tool does whatever the model asks, including overwriting
+> existing files. Point `file_root` at a dedicated directory and keep an
+> eye on the agent's requests when running unattended.
