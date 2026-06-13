@@ -133,7 +133,7 @@ API
 | `erlagent_ollama` | Ollama client (local/remote); specializes the OpenAI-compatible defaults. |
 | `erlagent_tools` | Tool registry (gen_server + ETS). |
 | `erlagent_tool` | Tool behaviour. |
-| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather` | Built-in demo tools. |
+| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search` | Built-in tools. |
 
 Configuration
 -------------
@@ -191,3 +191,19 @@ app env key, an environment variable, then a built-in default.
 `127.0.0.1:11434` and `http://localhost:11434` are accepted. To make Ollama
 the default backend for every call, set `{provider, ollama}` in
 `config/sys.config`.
+
+Web search
+----------
+
+The `web_search` tool lets the agent look things up on the web through a
+[SearxNG](https://docs.searxng.org) instance. It is registered automatically
+at application start, so it works out of the box:
+
+```
+> {ok, Reply} = erlagent:chat(<<"What is the latest version of Erlang/OTP?">>).
+```
+
+Point it at your instance with `{searx_base_url, ...}` in `config/sys.config`
+(default `http://searx`). The instance must have JSON output enabled — i.e.
+`json` appears in `search.formats` in SearxNG's `settings.yml`. The tool
+returns the top 5 results (title, url, snippet) per query.

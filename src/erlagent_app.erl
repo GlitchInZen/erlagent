@@ -15,7 +15,8 @@ start(_StartType, _StartArgs) ->
     lists:foreach(fun erlagent_tools:register/1,
                   [erlagent_tool_time,
                    erlagent_tool_calculator,
-                   erlagent_tool_weather]),
+                   erlagent_tool_weather,
+                   erlagent_tool_web_search]),
     {ok, Sup}.
 
 stop(_State) ->
