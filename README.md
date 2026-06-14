@@ -134,7 +134,7 @@ API
 | `erlagent_ollama` | Ollama client (local/remote); specializes the OpenAI-compatible defaults. |
 | `erlagent_tools` | Tool registry (gen_server + ETS). |
 | `erlagent_tool` | Tool behaviour. |
-| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search`, `erlagent_tool_write_file`, `erlagent_tool_skill` | Built-in tools. |
+| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search`, `erlagent_tool_write_file`, `erlagent_tool_read_file`, `erlagent_tool_skill` | Built-in tools. |
 | `erlagent_skills` | Skill registry (gen_server + ETS): discovers `SKILL.md` files and renders the system-prompt catalogue. |
 
 Configuration
@@ -213,29 +213,41 @@ returns the top 5 results (title, url, snippet) per query.
 File access
 -----------
 
-The `write_file` tool lets the agent create and overwrite files on the
-local filesystem. It is registered automatically, so it works out of the
-box:
+The `write_file` and `read_file` tools let the agent create/overwrite and
+read files on the local filesystem. They are registered automatically, so
+they work out of the box:
 
 ```
-> erlagent:chat(<<"Write a short haiku to notes/haiku.txt">>).
+> erlagent:chat(<<"Write a short haiku to notes/haiku.txt, then read it back">>).
 ```
 
-Writes are **sandboxed** to a workspace root so the model can't clobber
-arbitrary system files. Configure it with `{file_root, ...}` in
+Both are **sandboxed** to a shared workspace root so the model can't
+reach arbitrary system files. Configure it with `{file_root, ...}` in
 `config/sys.config`; the default is the current working directory. Paths
 are interpreted as relative to the root (a leading `/` is ignored), and
-`..` segments that would climb above the root are rejected. Parent
-directories are created automatically.
+`..` segments that would climb above the root are rejected. `write_file`
+creates parent directories automatically.
 
 ```
 > erlagent_tool_write_file:execute(
     #{<<"path">> => <<"notes/haiku.txt">>,
       <<"content">> => <<"atoms fold softly\n">>}).
 #{<<"path">> => <<"notes/haiku.txt">>,<<"bytes">> => 18}
+
+> erlagent_tool_read_file:execute(#{<<"path">> => <<"notes/haiku.txt">>}).
+#{<<"path">> => <<"notes/haiku.txt">>,
+  <<"content">> => <<"atoms fold softly\n">>,
+  <<"bytes">> => 18,
+  <<"truncated">> => false}
 ```
 
-> **Note:** this tool does whatever the model asks, including overwriting
+`read_file` caps how much it returns in one call (the `{read_max_bytes, ...}`
+app env, default 256000 bytes); when a file is longer, the first
+`MaxBytes` bytes come back with `<<"truncated">> => true`. Only as many
+bytes as the cap are read from disk, so a large file can't exhaust memory.
+Missing files return `<<"enoent">>` and directories `<<"eisdir">>`.
+
+> **Note:** these tools do whatever the model asks, including overwriting
 > existing files. Point `file_root` at a dedicated directory and keep an
 > eye on the agent's requests when running unattended.
 
