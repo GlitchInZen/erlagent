@@ -58,33 +58,6 @@ final_test() ->
 legacy_tool_calls_is_empty_test() ->
     ?assertEqual(<<>>, b(erlagent_trace:format({tool_calls, [<<"x">>]}))).
 
-stats_with_usage_test() ->
-    Stats = #{elapsed_ms => 1234, completion_tokens => 87,
-              prompt_tokens => 120, tok_per_sec => 70.5},
-    Out = b(erlagent_trace:format({stats, 0, Stats})),
-    ?assert(binary:match(Out, <<"[stats]">>) =/= nomatch),
-    ?assert(binary:match(Out, <<"87 tok">>) =/= nomatch),
-    ?assert(binary:match(Out, <<"1234 ms">>) =/= nomatch),
-    ?assert(binary:match(Out, <<"70.5 tok/s">>) =/= nomatch).
-
-stats_without_usage_test() ->
-    Out = b(erlagent_trace:format({stats, 0, #{elapsed_ms => 500}})),
-    ?assert(binary:match(Out, <<"[stats] 500 ms">>) =/= nomatch),
-    %% No tok/s line when usage is absent.
-    ?assertEqual(nomatch, binary:match(Out, <<"tok/s">>)).
-
-stats_colored_is_dim_test() ->
-    Stats = #{elapsed_ms => 100, completion_tokens => 5, tok_per_sec => 9.0},
-    Out = b(erlagent_trace:format({stats, 0, Stats}, true)),
-    %% The stats line is wrapped in the dim SGR code ("2").
-    ?assert(binary:match(Out, <<27, "[2m">>) =/= nomatch),
-    ?assert(binary:match(Out, <<"5 tok">>) =/= nomatch).
-
-stats_plain_has_no_escapes_test() ->
-    Out = b(erlagent_trace:format(
-        {stats, 0, #{elapsed_ms => 10, completion_tokens => 2, tok_per_sec => 1.0}})),
-    ?assertEqual(nomatch, binary:match(Out, <<?ESC>>)).
-
 %%%===================================================================
 %%% Colour: format/1 is always plain; format/2 with true inserts ANSI.
 %%%===================================================================

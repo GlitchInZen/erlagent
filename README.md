@@ -321,14 +321,13 @@ result), skill loads, and the final answer:
 ...
 <- LLM:
   assistant: It is now 2026-06-13T18:00:00Z.
-[stats] 12 tok in 834 ms (14.4 tok/s)
 [final] It is now 2026-06-13T18:00:00Z.
 ```
 
 Skill reads (the `read_skill` tool) are tagged `[skill]` so they stand
 out. In a terminal each event type is also colourised — round headers
 (bold cyan), `-> LLM` (blue), `<- LLM` (green), `[tool]` (yellow),
-`[skill]` (magenta), `[stats]` (dim), `[final]` (bold). Colour is automatic and safe:
+`[skill]` (magenta), `[final]` (bold). Colour is automatic and safe:
 `auto` (the default) colours only when stdout is a real terminal, so
 escape codes never leak into pipes, redirects, or captured output.
 Override with `trace_color => true | false`.
@@ -341,7 +340,6 @@ emits these events, in order each round:
 | `{request, Iter}` | start of a round |
 | `{to_llm, Iter, Messages}` | full conversation sent to the model |
 | `{from_llm, Iter, Message}` | the assistant message returned |
-| `{stats, Iter, StatsMap}` | per-round timing + token counts: `#{elapsed_ms => integer(), prompt_tokens => integer() \| undefined, completion_tokens => integer() \| undefined, tok_per_sec => float() \| undefined}`. The token fields are omitted when the server does not echo `usage`. |
 | `{tool_call, Name, Args}` | a tool is about to run (with arguments) |
 | `{tool_result, Name, Result}` | the tool's result |
 | `{final, Content}` | the loop's final answer |

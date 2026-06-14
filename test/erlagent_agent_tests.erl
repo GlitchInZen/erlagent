@@ -31,11 +31,7 @@ all_test_() ->
       fun read_skill_tool_call/0,
       fun verbose_trace_events/0,
       fun trace_true_prints/0,
-      fun trace_color_forced/0,
-      fun stats_map_with_usage/0,
-      fun stats_map_without_usage/0,
-      fun stats_map_zero_elapsed_no_division/0,
-      fun stats_event_emitted/0]}.
+      fun trace_color_forced/0]}.
 
 setup_tools() ->
     {ok, ToolsPid} = erlagent_tools:start_link(),
@@ -116,7 +112,7 @@ no_tool_call() ->
 max_iterations() ->
     Loop = {ok, assistant_with_tool_calls(
                   [{<<"call_x">>, <<"current_time">>, <<"{}">>}]),
-            <<"tool_calls">>, undefined},
+            <<"tool_calls">>},
     Result = erlagent_agent:run(
         <<"loop forever">>,
         #{chat_fun => fun(_, _, _) -> Loop end,
@@ -187,7 +183,7 @@ registry_module_schema() ->
 %%%===================================================================
 
 provider_resolution() ->
-    Override = fun(_, _, _) -> {ok, #{}, <<"stop">>, undefined} end,
+    Override = fun(_, _, _) -> {ok, #{}, <<"stop">>} end,
     application:unset_env(erlagent, provider),
     %% Default backend is OpenAI.
     ?assertEqual(fun erlagent_openai:chat/3,
@@ -258,8 +254,7 @@ skill_in_system_prompt() ->
           body => <<"be thorough">>}),
     Capture = fun(Messages, _Tools, _Opts) ->
         put(captured_messages, Messages),
-        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"ok">>},
-         <<"stop">>, undefined}
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"ok">>}, <<"stop">>}
     end,
     {ok, _} = erlagent_agent:run(
         <<"review my code">>,
@@ -370,52 +365,6 @@ trace_color_forced() ->
     ?assert(binary:match(Output, <<"colored">>) =/= nomatch).
 
 %%%===================================================================
-%%% Stats: per-round token/second reporting.
-%%%===================================================================
-
-%% Pure: stats_map/2 derives tok/s from elapsed microseconds + usage.
-stats_map_with_usage() ->
-    Stats = erlagent_agent:stats_map(2_000_000,
-        #{<<"completion_tokens">> => 100, <<"prompt_tokens">> => 50}),
-    ?assertEqual(#{elapsed_ms => 2000,
-                   prompt_tokens => 50,
-                   completion_tokens => 100,
-                   tok_per_sec => 50.0}, Stats).
-
-%% Server omitted usage -> only elapsed_ms is reported.
-stats_map_without_usage() ->
-    ?assertEqual(#{elapsed_ms => 1500},
-                 erlagent_agent:stats_map(1_500_123, undefined)).
-
-%% ElapsedUs = 0 => tok_per_sec omitted (no division by zero). With
-%% microsecond-rate precision, any non-zero elapsed yields a figure.
-stats_map_zero_elapsed_no_division() ->
-    Stats = erlagent_agent:stats_map(0,
-        #{<<"completion_tokens">> => 5, <<"prompt_tokens">> => 1}),
-    ?assertEqual(0, maps:get(elapsed_ms, Stats)),
-    ?assertEqual(undefined, maps:get(tok_per_sec, Stats)).
-
-%% A chat_fun that returns usage makes the loop emit {stats, _} after the
-%% round, carrying the echoed token counts and a real tok_per_sec.
-stats_event_emitted() ->
-    Script = [{ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"hi">>},
-               <<"stop">>,
-               #{<<"prompt_tokens">> => 10, <<"completion_tokens">> => 20}}],
-    put(events, []),
-    {ok, _} = erlagent_agent:run(<<"x">>,
-        #{chat_fun => scripted(Script),
-          trace => fun(E) -> put(events, [E | get(events)]) end}),
-    Events = lists:reverse(get(events)),
-    StatsEvents = [S || {stats, _, S} <- Events],
-    ?assertMatch([_], StatsEvents),
-    [Stats] = StatsEvents,
-    ?assertEqual(20, maps:get(completion_tokens, Stats)),
-    ?assertEqual(10, maps:get(prompt_tokens, Stats)),
-    %% tok_per_sec is a real, non-negative number (timing varies).
-    ?assert(is_number(maps:get(tok_per_sec, Stats))),
-    ?assert(maps:get(tok_per_sec, Stats) >= 0).
-
-%%%===================================================================
 %%% Helpers
 %%%===================================================================
 
@@ -429,7 +378,7 @@ scripted(Responses) ->
 
 holder([R | Rest]) ->
     receive
-        {next, From} -> From ! {resp, normalize(R)}, holder(Rest)
+        {next, From} -> From ! {resp, R}, holder(Rest)
     after 5000 -> ok
     end;
 holder([]) ->
@@ -437,12 +386,6 @@ holder([]) ->
         {next, From} -> From ! {resp, {error, script_exhausted}}, holder([])
     after 5000 -> ok
     end.
-
-%% Accept both the old 3-tuple shape (-> undefined usage) and the new
-%% 4-tuple shape, so existing scripts stay valid while new ones can carry
-%% token counts for stats testing.
-normalize({ok, Msg, Finish}) -> {ok, Msg, Finish, undefined};
-normalize(Other) -> Other.
 
 assistant_with_tool_calls(Calls) ->
     ToolCalls = [#{<<"id">> => Id,

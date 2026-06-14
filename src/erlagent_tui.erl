@@ -23,7 +23,7 @@
 %%   <tr><td>teal</td><td>`38;2;143;188;187'</td><td>`#8fbcbb'</td>
 %%       <td>`nord7'</td><td>tool calls</td></tr>
 %%   <tr><td>slate</td><td>`38;2;76;86;106'</td><td>`#4c566a'</td>
-%%       <td>`nord3'</td><td>tool results, per-round stats (recede)</td></tr>
+%%       <td>`nord3'</td><td>tool results (recede)</td></tr>
 %% </table>
 %%
 %% Colours are gated by {@link erlagent_trace:color_on/1}'s `auto' rule —
@@ -64,8 +64,7 @@ palette() ->
         prompt => "38;2;129;161;193",  %% nord9  #81a1c1
         reply  => "38;2;136;192;208",  %% nord8  #88c0d0  (accent)
         call   => "38;2;143;188;187",  %% nord7  #8fbcbb
-        result => "38;2;76;86;106",    %% nord3  #4c566a  (toolOutput)
-        stats  => "38;2;76;86;106"     %% nord3  #4c566a  (recedes, like results)
+        result => "38;2;76;86;106"     %% nord3  #4c566a  (toolOutput)
     }.
 
 %% @doc Enter the chat loop. Reads prompts from `standard_io' until the
@@ -110,7 +109,6 @@ maybe_trace({tool_call, <<"read_skill">>, _} = E)  -> print_painted(prompt, E);
 maybe_trace({tool_call, _, _} = E)                  -> print_painted(call, E);
 maybe_trace({tool_result, <<"read_skill">>, _} = E) -> print_painted(prompt, E);
 maybe_trace({tool_result, _, _} = E)                -> print_painted(result, E);
-maybe_trace({stats, _Iter, _Stats} = E)             -> print_painted(stats, E);
 maybe_trace(_Other) -> ok.
 
 %% Wrap `Io' in the `Role' Nord shade, auto-gated on TTY.

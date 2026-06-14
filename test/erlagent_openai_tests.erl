@@ -35,13 +35,10 @@ chat_round_trip() ->
     Opts = #{base_url => base_url(),
              model => <<"test-model">>},
     Messages = [#{<<"role">> => <<"user">>, <<"content">> => <<"ping">>}],
-    {ok, Message, FinishReason, Usage} = erlagent_openai:chat(Messages, undefined, Opts),
+    {ok, Message, FinishReason} = erlagent_openai:chat(Messages, undefined, Opts),
     ?assertEqual(<<"assistant">>, maps:get(<<"role">>, Message)),
     ?assertEqual(<<"pong">>, maps:get(<<"content">>, Message)),
-    ?assertEqual(<<"stop">>, FinishReason),
-    %% The server-echoed usage object is now surfaced (was discarded before).
-    ?assertEqual(#{<<"prompt_tokens">> => 4, <<"completion_tokens">> => 1,
-                   <<"total_tokens">> => 5}, Usage).
+    ?assertEqual(<<"stop">>, FinishReason).
 
 %%%===================================================================
 %% Loopback HTTP server (raw gen_tcp)
@@ -72,8 +69,7 @@ handle(Sock) ->
     {ok, _Req} = gen_tcp:recv(Sock, 0),
     RespBody = <<"{\"choices\":[{\"index\":0,"
                  "\"message\":{\"role\":\"assistant\",\"content\":\"pong\"},"
-                 "\"finish_reason\":\"stop\"}],"
-                 "\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":1,\"total_tokens\":5}}">>,
+                 "\"finish_reason\":\"stop\"}]}">>,
     Len = integer_to_binary(byte_size(RespBody)),
     Reply = [<<"HTTP/1.1 200 OK\r\n"
                "Content-Type: application/json\r\nContent-Length: ">>,

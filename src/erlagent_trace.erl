@@ -17,7 +17,6 @@
 %%   <tr><td>`-> LLM' (outbound)</td><td>blue</td></tr>
 %%   <tr><td>`<- LLM' (inbound)</td><td>green</td></tr>
 %%   <tr><td>`[tool]' tag</td><td>yellow</td></tr>
-%%   <tr><td>[stats] line</td><td>dim</td></tr>
 %%   <tr><td>`[skill]' tag</td><td>magenta</td></tr>
 %%   <tr><td>`[final]'</td><td>bold</td></tr>
 %%   <tr><td>`system' role</td><td>dim</td></tr>
@@ -105,16 +104,6 @@ format({from_llm, _Iter, Message}, C) when is_map(Message) ->
 %% Legacy summary event; subsumed by {from_llm}/{tool_call}, so emit nothing.
 format({tool_calls, _Names}, _C) ->
     <<>>;
-format({stats, _Iter, Stats}, C) ->
-    ElapsedMs = maps:get(elapsed_ms, Stats),
-    case maps:find(tok_per_sec, Stats) of
-        {ok, Tps} ->
-            CompTok = maps:get(completion_tokens, Stats),
-            [tag(C, "2", io_lib:format("[stats] ~b tok in ~b ms (~.1f tok/s)",
-                                       [CompTok, ElapsedMs, Tps])), <<"\n">>];
-        error ->
-            [tag(C, "2", io_lib:format("[stats] ~b ms", [ElapsedMs])), <<"\n">>]
-    end;
 format({tool_call, Name, Args}, C) ->
     [tool_tag(Name, C), <<" ">>, Name, <<"(">>, json:encode(Args), <<")\n">>];
 format({tool_result, Name, Result}, C) ->
