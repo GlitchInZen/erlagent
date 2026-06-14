@@ -120,7 +120,7 @@ API
 | `tools` | List of tool names/modules/specs to expose (default: all). |
 | `max_iterations` | Cap on tool-call rounds (default 8). |
 | `api_key`, `base_url`, `temperature`, `max_tokens` | Forwarded to OpenAI. |
-| `trace` | `fun(Event) -> ok` to observe the loop. |
+| `trace` | `true` for the built-in verbose printer, or `fun(Event) -> ok` to observe the loop. |
 | `chat_fun` | Override the LLM call (used by tests). |
 
 ### Architecture
@@ -283,3 +283,43 @@ instructions on demand, then follows them:
 | --- | --- | --- | --- |
 | skills directory | — | `skills_dir` | `skills` |
 | skills to expose | `skills => [binary()]` | — | all registered |
+
+Tracing
+-------
+
+Pass `trace => true` to print everything the agent does as it happens —
+the full conversation sent to the model, every tool call (arguments +
+result), skill loads, and the final answer:
+
+```
+> erlagent:chat(<<"What time is it?">>, #{trace => true}).
+```
+
+```
+=== Round 0 ===
+-> LLM (2 messages):
+  system: You are a helpful assistant. ...
+  user: What time is it?
+<- LLM:
+  assistant: (none) [tool_calls: current_time]
+[tool] current_time({})
+[tool] current_time => "2026-06-13T18:00:00Z"
+=== Round 1 ===
+...
+<- LLM:
+  assistant: It is now 2026-06-13T18:00:00Z.
+[final] It is now 2026-06-13T18:00:00Z.
+```
+
+Skill reads (the `read_skill` tool) are tagged `[skill]` so they stand
+out. For a custom sink, pass `trace => fun(Event) -> ok end`; the loop
+emits these events, in order each round:
+
+| Event | Meaning |
+| --- | --- |
+| `{request, Iter}` | start of a round |
+| `{to_llm, Iter, Messages}` | full conversation sent to the model |
+| `{from_llm, Iter, Message}` | the assistant message returned |
+| `{tool_call, Name, Args}` | a tool is about to run (with arguments) |
+| `{tool_result, Name, Result}` | the tool's result |
+| `{final, Content}` | the loop's final answer |

@@ -28,7 +28,9 @@ all_test_() ->
       fun provider_resolution/0,
       fun tool_content_reencodable/0,
       fun skill_in_system_prompt/0,
-      fun read_skill_tool_call/0]}.
+      fun read_skill_tool_call/0,
+      fun verbose_trace_events/0,
+      fun trace_true_prints/0]}.
 
 setup_tools() ->
     {ok, ToolsPid} = erlagent_tools:start_link(),
@@ -293,6 +295,58 @@ read_skill_tool_call() ->
     ok = erlagent_skills:unregister(<<"code-review">>).
 
 %%%===================================================================
+%%% Tracing: the loop emits rich events (conversation + tool args), and
+%%% `trace => true' routes them to the built-in verbose printer.
+%%%===================================================================
+
+verbose_trace_events() ->
+    Script = [
+        {ok, assistant_with_tool_calls(
+               [{<<"c1">>, <<"current_time">>, <<"{}">>}]),
+         <<"tool_calls">>},
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"done">>}, <<"stop">>}
+    ],
+    put(events, []),
+    {ok, _} = erlagent_agent:run(
+        <<"hi">>,
+        #{chat_fun => scripted(Script),
+          tools => [erlagent_tool_time],
+          trace => fun(E) -> put(events, [E | get(events)]) end}),
+    Events = lists:reverse(get(events)),
+    %% New conversation events carry the actual messages.
+    ?assert(lists:any(fun({to_llm, _, Msgs}) -> is_list(Msgs) andalso Msgs =/= [];
+                         (_) -> false end, Events)),
+    ?assert(lists:any(fun({from_llm, _, Msg}) -> is_map(Msg); (_) -> false end, Events)),
+    %% Tool args are surfaced (not just names).
+    ?assert(lists:any(fun({tool_call, N, A}) -> N =:= <<"current_time">>
+                                              andalso is_map(A);
+                         (_) -> false end, Events)),
+    %% Legacy events still fire for backward compatibility.
+    ?assert(lists:member({request, 0}, Events)),
+    ?assert(lists:member({final, <<"done">>}, Events)).
+
+trace_true_prints() ->
+    Script = [
+        {ok, assistant_with_tool_calls(
+               [{<<"c1">>, <<"current_time">>, <<"{}">>}]),
+         <<"tool_calls">>},
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"The answer">>}, <<"stop">>}
+    ],
+    Output = capture(fun() ->
+        erlagent_agent:run(
+            <<"what time is it?">>,
+            #{chat_fun => scripted(Script),
+              tools => [erlagent_tool_time],
+              trace => true})
+    end),
+    %% The built-in verbose printer emits the conversation and tool use.
+    ?assert(binary:match(Output, <<"-> LLM">>) =/= nomatch),
+    ?assert(binary:match(Output, <<"<- LLM">>) =/= nomatch),
+    ?assert(binary:match(Output, <<"what time is it?">>) =/= nomatch),
+    ?assert(binary:match(Output, <<"[tool] current_time">>) =/= nomatch),
+    ?assert(binary:match(Output, <<"[final] The answer">>) =/= nomatch).
+
+%%%===================================================================
 %%% Helpers
 %%%===================================================================
 
@@ -328,3 +382,36 @@ assistant_with_tool_calls(Calls) ->
 result_for(Expr) ->
     #{<<"result">> := R} = erlagent_tool_calculator:execute(#{<<"expression">> => Expr}),
     R.
+
+%% Run `Fun' with the test process's group leader swapped for a collecting
+%% process, returning everything written via io:format as a single binary.
+%% Used to assert on the `trace => true' built-in printer's real output.
+capture(Fun) ->
+    OldGL = group_leader(),
+    Collector = spawn(fun() -> collector([]) end),
+    true = group_leader(Collector, self()),
+    _ = Fun(),
+    true = group_leader(OldGL, self()),
+    Collector ! {stop, self()},
+    receive
+        {collected, Chunks} -> iolist_to_binary(Chunks)
+    after 5000 ->
+            <<>>
+    end.
+
+collector(Acc) ->
+    receive
+        {io_request, From, ReplyAs, Req} ->
+            From ! {io_reply, ReplyAs, ok},
+            collector([extract_chars(Req) | Acc]);
+        {stop, From} ->
+            From ! {collected, lists:reverse(Acc)}
+    after 5000 ->
+            exit(collector_timeout)
+    end.
+
+extract_chars({put_chars, _Enc, Mod, Fun, Args}) ->
+    apply(Mod, Fun, Args);
+extract_chars({put_chars, _Enc, Chars}) -> Chars;
+extract_chars({put_chars, Chars}) -> Chars;
+extract_chars(_Other) -> <<>>.

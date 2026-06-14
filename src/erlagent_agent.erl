@@ -16,6 +16,20 @@
 %% The LLM call is dependency-injected through the `chat_fun' option, which
 %% defaults to {@link erlagent_openai:chat/3}. This makes the loop testable
 %% without any network access.
+%%
+%% == Trace events ==
+%%
+%% When `trace => true' (built-in verbose printer) or a custom fun, the loop
+%% emits these events in order each round:
+%% <ul>
+%%   <li>`{request, Iter}' — start of a round</li>
+%%   <li>`{to_llm, Iter, Messages}' — full conversation sent to the model</li>
+%%   <li>`{from_llm, Iter, Message}' — the assistant message returned</li>
+%%   <li>`{tool_call, Name, Args}' — a tool is about to run (with args)</li>
+%%   <li>`{tool_result, Name, Result}' — the tool's result</li>
+%%   <li>`{final, Content}' — the loop's final answer</li>
+%% </ul>
+%% `{tool_calls, Names}' is also emitted (legacy summary) for compatibility.
 %% @end
 %%%-------------------------------------------------------------------
 -module(erlagent_agent).
@@ -28,15 +42,17 @@
 -define(DEFAULT_MAX_ITERATIONS, 8).
 
 %% Options understood here:
-%%   system, tools, max_iterations, chat_fun, provider, trace
+%%   system, tools, skills, max_iterations, chat_fun, provider, trace
 -type opts() :: #{
     system => binary(),
     tools => [binary() | module() | map()],
+    skills => [binary()],
     max_iterations => pos_integer(),
     provider => openai | ollama,
     chat_fun := fun(([map()], [map()] | undefined, map()) ->
                          {ok, map(), binary()} | {error, term()}),
-    trace => fun((term()) -> ok)
+    %% `true' = built-in verbose printer; otherwise a custom sink.
+    trace => true | fun((term()) -> ok)
 }.
 
 %% @doc Run the agent loop on a user prompt.
@@ -87,8 +103,10 @@ provider(_) ->
 
 loop(Messages, ToolSchemas, Opts, ChatFun, Iter, MaxIter) ->
     trace(Opts, {request, Iter}),
+    trace(Opts, {to_llm, Iter, Messages}),
     case ChatFun(Messages, ToolSchemas, Opts) of
         {ok, Message, _FinishReason} ->
+            trace(Opts, {from_llm, Iter, Message}),
             handle_response(Message, Messages, ToolSchemas, Opts, ChatFun,
                             Iter, MaxIter);
         {error, _} = Error ->
@@ -128,6 +146,7 @@ execute_tool_call(ToolCall, Opts) ->
       <<"function">> := #{<<"name">> := Name,
                           <<"arguments">> := ArgsJson}} = ToolCall,
     Args = decode_args(ArgsJson),
+    trace(Opts, {tool_call, Name, Args}),
     Result = case erlagent_tools:dispatch(Name, Args) of
                  {ok, Value} -> Value;
                  {error, Reason} -> #{<<"error">> => encode_reason(Reason)}
@@ -187,5 +206,8 @@ is_read_skill_ref(erlagent_tool_skill) -> true;
 is_read_skill_ref(#{name := <<"read_skill">>}) -> true;
 is_read_skill_ref(_) -> false.
 
+%% `trace => true' selects the built-in verbose printer ({@link erlagent_trace});
+%% `trace => fun(E) -> ok end' uses a custom sink; otherwise tracing is off.
+trace(#{trace := true}, Event) -> erlagent_trace:print(Event);
 trace(#{trace := Fun}, Event) when is_function(Fun, 1) -> Fun(Event);
 trace(_, _) -> ok.
