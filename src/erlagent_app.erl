@@ -17,6 +17,7 @@ start(_StartType, _StartArgs) ->
                    erlagent_tool_calculator,
                    erlagent_tool_weather,
                    erlagent_tool_web_search,
+                   erlagent_tool_web_browse,
                    erlagent_tool_write_file,
                    erlagent_tool_read_file]),
     %% The read_skill tool lets the model pull a skill's full instructions.

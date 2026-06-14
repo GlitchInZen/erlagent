@@ -134,7 +134,7 @@ API
 | `erlagent_ollama` | Ollama client (local/remote); specializes the OpenAI-compatible defaults. |
 | `erlagent_tools` | Tool registry (gen_server + ETS). |
 | `erlagent_tool` | Tool behaviour. |
-| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search`, `erlagent_tool_write_file`, `erlagent_tool_read_file`, `erlagent_tool_skill` | Built-in tools. |
+| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search`, `erlagent_tool_web_browse`, `erlagent_tool_write_file`, `erlagent_tool_read_file`, `erlagent_tool_skill` | Built-in tools. |
 | `erlagent_skills` | Skill registry (gen_server + ETS): discovers `SKILL.md` files and renders the system-prompt catalogue. |
 
 Configuration
@@ -209,6 +209,64 @@ Point it at your instance with `{searx_base_url, ...}` in `config/sys.config`
 (default `http://searx`). The instance must have JSON output enabled — i.e.
 `json` appears in `search.formats` in SearxNG's `settings.yml`. The tool
 returns the top 5 results (title, url, snippet) per query.
+
+Web browsing
+------------
+
+The `web_browse` tool fetches a URL and scrapes its content — usable for
+both HTML web pages and HTTP/JSON APIs. It is registered automatically at
+application start:
+
+```
+> erlagent:chat(<<"Read the headlines on https://news.ycombinator.com and summarize them.">>).
+> erlagent:chat(<<"GET https://api.github.com/repos/erlang/otp and tell me its star count.">>).
+```
+
+Only `url` is required. Optional arguments let you call APIs:
+
+| Argument | Meaning |
+| --- | --- |
+| `url` | Absolute `http(s)` URL to fetch (required). |
+| `method` | `GET` (default) or `POST`. |
+| `headers` | Map of extra request headers (e.g. `Authorization`, `Content-Type`). |
+| `body` | Request body for `POST`, sent as-is. |
+
+The result is normalised by content type:
+
+- **HTML pages** → `format = "html"`, with the `<title>` and tag-stripped,
+  entity-decoded, whitespace-collapsed readable **`text`**.
+- **JSON** → `format = "json"`, with the decoded payload in **`data`**.
+- anything else → `format = "text"`, raw body in **`text`**.
+
+All results include `status`, `content_type`, `bytes`, and a `truncated`
+flag (the returned text is capped at `web_browse_max_chars` graphemes).
+
+```erlang
+> erlagent_tool_web_browse:execute(#{<<"url">> => <<"https://example.org">>}).
+#{<<"url">> => <<"https://example.org">>,<<"status">> => 200,
+  <<"content_type">> => <<"text/html; charset=utf-8">>,
+  <<"format">> => <<"html">>,
+  <<"title">> => <<"Example Domain">>,
+  <<"text">> => <<"Example Domain This domain ...">>,
+  <<"truncated">> => false,<<"bytes">> => 1256}
+```
+
+| Setting | App env | Default |
+| --- | --- | --- |
+| request timeout (ms) | `web_browse_timeout` | `15000` |
+| max returned chars | `web_browse_max_chars` | `32000` |
+| `User-Agent` header | `web_browse_user_agent` | `erlagent/0.1` |
+| allow private/loopback hosts | `web_browse_allow_private` | `false` |
+
+Because the model chooses the URL, **loopback, private, and link-local
+hosts are blocked by default** (an SSRF guard). Set
+`{web_browse_allow_private, true}` in `config/sys.config` to allow fetching
+`127.0.0.1`, `10.x`, `192.168.x`, etc. — e.g. to reach services on the same
+machine.
+
+> **Note:** HTML extraction is regex tag-stripping, **not** a real browser —
+> there is no JavaScript execution and no DOM. It is enough to read a page's
+> text; heavily JS-rendered sites will return little.
 
 File access
 -----------
