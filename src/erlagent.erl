@@ -22,6 +22,8 @@
 %%   <li>`model' - model id (default from app env / `gpt-4o-mini')</li>
 %%   <li>`system' - system prompt</li>
 %%   <li>`tools' - list of tool names/modules/specs to expose</li>
+%%   <li>`skills' - list of skill names to expose in the system prompt
+%%       (default: all registered skills)</li>
 %%   <li>`max_iterations' - cap on tool-call rounds (default 8)</li>
 %%   <li>`api_key', `base_url', `temperature', `max_tokens' - forwarded
 %%       to the OpenAI client</li>
@@ -43,7 +45,7 @@ chat(Prompt) ->
 -spec chat(iodata(), map()) -> {ok, binary()} | {error, term()}.
 chat(Prompt, Opts) when is_map(Opts) ->
     PromptBin = iolist_to_binary(Prompt),
-    FinalOpts = default_tools(Opts),
+    FinalOpts = default_skills(default_tools(Opts)),
     erlagent_agent:run(PromptBin, FinalOpts).
 
 %% @doc Register a tool (module or ad-hoc spec). See {@link erlagent_tools}.
@@ -72,4 +74,13 @@ default_tools(Opts) ->
     case erlagent_tools:names() of
         [] -> Opts;
         Names -> Opts#{tools => Names}
+    end.
+
+%% If no skills are requested explicitly, expose every registered skill.
+default_skills(#{skills := _} = Opts) ->
+    Opts;
+default_skills(Opts) ->
+    case erlagent_skills:names() of
+        [] -> Opts;
+        Names -> Opts#{skills => Names}
     end.

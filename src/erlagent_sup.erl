@@ -28,7 +28,13 @@ init([]) ->
           restart => permanent,
           shutdown => 5000,
           type => worker,
-          modules => [erlagent_tools]}
+          modules => [erlagent_tools]},
+        #{id => erlagent_skills,
+          start => {erlagent_skills, start_link, []},
+          restart => permanent,
+          shutdown => 5000,
+          type => worker,
+          modules => [erlagent_skills]}
     ],
     {ok, {SupFlags, ChildSpecs}}.
 

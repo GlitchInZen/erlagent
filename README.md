@@ -133,7 +133,8 @@ API
 | `erlagent_ollama` | Ollama client (local/remote); specializes the OpenAI-compatible defaults. |
 | `erlagent_tools` | Tool registry (gen_server + ETS). |
 | `erlagent_tool` | Tool behaviour. |
-| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search`, `erlagent_tool_write_file` | Built-in tools. |
+| `erlagent_tool_time`, `erlagent_tool_calculator`, `erlagent_tool_weather`, `erlagent_tool_web_search`, `erlagent_tool_write_file`, `erlagent_tool_skill` | Built-in tools. |
+| `erlagent_skills` | Skill registry (gen_server + ETS): discovers `SKILL.md` files and renders the system-prompt catalogue. |
 
 Configuration
 -------------
@@ -236,3 +237,49 @@ directories are created automatically.
 > **Note:** this tool does whatever the model asks, including overwriting
 > existing files. Point `file_root` at a dedicated directory and keep an
 > eye on the agent's requests when running unattended.
+
+Skills
+------
+
+A **skill** is a reusable set of instructions the agent follows for a
+class of tasks. Each skill is a `SKILL.md` Markdown file with a small
+YAML-like frontmatter:
+
+```
+skills/
+  code-review/
+    SKILL.md
+```
+
+```markdown
+---
+name: code-review
+description: How to review source code or a pull request. Use when the
+             user asks to review code, a diff, or a PR.
+---
+
+# Code Review
+
+Detailed instructions the model follows once the skill is loaded...
+```
+
+At application start, `erlagent` scans the configured `skills_dir` for
+`<name>/SKILL.md` files (a bare `SKILL.md` at the directory root is also
+accepted) and registers each one. Only `name` and `description` are used;
+other frontmatter keys are kept verbatim. A missing `skills_dir` is a
+no-op, so existing setups are unaffected. The bundled
+`skills/code-review/SKILL.md` ships as a working example.
+
+The system prompt carries only a compact **catalogue** (one line per
+skill); the model calls the `read_skill` tool to pull a skill's full
+instructions on demand, then follows them:
+
+```
+## Skills
+- code-review: How to review source code or a pull request. ...
+```
+
+| Setting | Option | App env | Default |
+| --- | --- | --- | --- |
+| skills directory | — | `skills_dir` | `skills` |
+| skills to expose | `skills => [binary()]` | — | all registered |

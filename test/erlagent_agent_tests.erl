@@ -26,17 +26,22 @@ all_test_() ->
       fun registry_adhoc/0,
       fun registry_module_schema/0,
       fun provider_resolution/0,
-      fun tool_content_reencodable/0]}.
+      fun tool_content_reencodable/0,
+      fun skill_in_system_prompt/0,
+      fun read_skill_tool_call/0]}.
 
 setup_tools() ->
-    {ok, Pid} = erlagent_tools:start_link(),
+    {ok, ToolsPid} = erlagent_tools:start_link(),
     [erlagent_tools:register(M) || M <- [erlagent_tool_time,
                                          erlagent_tool_calculator,
-                                         erlagent_tool_weather]],
-    Pid.
+                                         erlagent_tool_weather,
+                                         erlagent_tool_skill]],
+    {ok, SkillsPid} = erlagent_skills:start_link(),
+    {ToolsPid, SkillsPid}.
 
-teardown_tools(Pid) ->
-    gen_server:stop(Pid).
+teardown_tools({ToolsPid, SkillsPid}) ->
+    gen_server:stop(SkillsPid),
+    gen_server:stop(ToolsPid).
 
 %%%===================================================================
 %%% Agent loop: the model calls one tool, then answers.
@@ -234,6 +239,58 @@ tool_content_reencodable() ->
                                        tools => [<<"floaty">>]}),
     ?assertEqual(<<"done">>, Reply),
     ok = erlagent_tools:unregister(<<"floaty">>).
+
+%%%%===================================================================
+%%% Skills: the catalogue is injected into the system prompt, and the
+%%% read_skill tool returns a skill's body within the loop.
+%%%===================================================================
+
+skill_in_system_prompt() ->
+    ok = erlagent_skills:register(
+        #{name => <<"code-review">>, description => <<"How to review a PR.">>,
+          body => <<"be thorough">>}),
+    Capture = fun(Messages, _Tools, _Opts) ->
+        put(captured_messages, Messages),
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"ok">>}, <<"stop">>}
+    end,
+    {ok, _} = erlagent_agent:run(
+        <<"review my code">>,
+        #{chat_fun => Capture,
+          tools => [erlagent_tool_skill],
+          skills => [<<"code-review">>]}),
+    [SysMsg | _] = get(captured_messages),
+    ?assertEqual(<<"system">>, maps:get(<<"role">>, SysMsg)),
+    System = maps:get(<<"content">>, SysMsg),
+    ?assert(binary:match(System, <<"## Skills">>) =/= nomatch),
+    ?assert(binary:match(System, <<"- code-review: How to review a PR.">>) =/= nomatch),
+    ok = erlagent_skills:unregister(<<"code-review">>).
+
+read_skill_tool_call() ->
+    ok = erlagent_skills:register(
+        #{name => <<"code-review">>, description => <<"How to review a PR.">>,
+          body => <<"be thorough">>}),
+    Script = [
+        {ok, assistant_with_tool_calls(
+               [{<<"call_1">>, <<"read_skill">>, <<"{\"skill\":\"code-review\"}">>}]),
+         <<"tool_calls">>},
+        {ok, #{<<"role">> => <<"assistant">>, <<"content">> => <<"followed the skill">>}, <<"stop">>}
+    ],
+    put(events, []),
+    {ok, Reply} = erlagent_agent:run(
+        <<"review my code">>,
+        #{chat_fun => scripted(Script),
+          tools => [erlagent_tool_skill],
+          skills => [<<"code-review">>],
+          trace => fun(E) -> put(events, [E | get(events)]) end}),
+    ?assertEqual(<<"followed the skill">>, Reply),
+    Events = lists:reverse(get(events)),
+    Hit = lists:any(
+        fun({tool_result, <<"read_skill">>, R}) ->
+                maps:get(<<"instructions">>, R) =:= <<"be thorough">>;
+           (_) -> false
+        end, Events),
+    ?assert(Hit),
+    ok = erlagent_skills:unregister(<<"code-review">>).
 
 %%%===================================================================
 %%% Helpers

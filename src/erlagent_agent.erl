@@ -45,7 +45,8 @@
 %% (binary), or `{error, term()}'.
 -spec run(binary(), opts()) -> {ok, binary()} | {error, term()}.
 run(Prompt, Opts) ->
-    System = maps:get(system, Opts, ?DEFAULT_SYSTEM),
+    BaseSystem = maps:get(system, Opts, ?DEFAULT_SYSTEM),
+    System = append_skills(BaseSystem, Opts),
     MaxIter = maps:get(max_iterations, Opts, ?DEFAULT_MAX_ITERATIONS),
     ChatFun = resolve_chat_fun(Opts),
     ToolRefs = maps:get(tools, Opts, []),
@@ -156,6 +157,35 @@ encode_reason(Other) ->
     io_lib:format("~p", [Other]).
 
 tc_name(#{<<"function">> := #{<<"name">> := Name}}) -> Name.
+
+%% Append the skill catalogue to the system prompt when skills are
+%% requested and the read_skill tool is reachable. A no-op otherwise, so
+%% callers that don't use skills (and the existing tests) never touch the
+%% skills registry.
+append_skills(System, Opts) ->
+    Names = maps:get(skills, Opts, []),
+    case Names =:= [] orelse not skill_tool_available(Opts) of
+        true ->
+            System;
+        false ->
+            case erlagent_skills:catalogue(Names) of
+                <<>> -> System;
+                Block -> <<System/binary, "\n\n", Block/binary>>
+            end
+    end.
+
+%% The read_skill tool is reachable when tools default to all registered
+%% (no explicit `tools' opt) or when the caller lists it explicitly.
+skill_tool_available(Opts) ->
+    case maps:find(tools, Opts) of
+        error -> true;
+        {ok, Refs} -> lists:any(fun is_read_skill_ref/1, Refs)
+    end.
+
+is_read_skill_ref(<<"read_skill">>) -> true;
+is_read_skill_ref(erlagent_tool_skill) -> true;
+is_read_skill_ref(#{name := <<"read_skill">>}) -> true;
+is_read_skill_ref(_) -> false.
 
 trace(#{trace := Fun}, Event) when is_function(Fun, 1) -> Fun(Event);
 trace(_, _) -> ok.

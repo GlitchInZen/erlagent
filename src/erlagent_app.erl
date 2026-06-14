@@ -18,6 +18,11 @@ start(_StartType, _StartArgs) ->
                    erlagent_tool_weather,
                    erlagent_tool_web_search,
                    erlagent_tool_write_file]),
+    %% The read_skill tool lets the model pull a skill's full instructions.
+    ok = erlagent_tools:register(erlagent_tool_skill),
+    %% Discover skills from the configured directory (default ./skills).
+    SkillsDir = application:get_env(erlagent, skills_dir, filename:absname("skills")),
+    erlagent_skills:load_dir(SkillsDir),
     {ok, Sup}.
 
 stop(_State) ->
