@@ -59,7 +59,18 @@ maybe_trace_test_() ->
       end},
      {"final is skipped (reply prints from the return value)",
       ?_assertEqual(<<>>, capture(fun() ->
-              erlagent_tui:maybe_trace({final, <<"done">>}) end))}].
+              erlagent_tui:maybe_trace({final, <<"done">>}) end))},
+     {"stats is forwarded and rendered",
+      fun() ->
+          Out = capture(fun() ->
+              erlagent_tui:maybe_trace(
+                  {stats, 0, #{elapsed_ms => 1234, completion_tokens => 87,
+                               prompt_tokens => 120, tok_per_sec => 70.5}})
+          end),
+          ?assert(binary:match(Out, <<"[stats]">>) =/= nomatch),
+          ?assert(binary:match(Out, <<"87 tok">>) =/= nomatch),
+          ?assert(binary:match(Out, <<"70.5 tok/s">>) =/= nomatch)
+      end}].
 
 %%%===================================================================
 %% Palette assertions
@@ -73,7 +84,8 @@ palette_is_nord_truecolor_test() ->
     ?assertEqual("38;2;129;161;193", maps:get(prompt, P)),  %% nord9 #81a1c1
     ?assertEqual("38;2;136;192;208", maps:get(reply, P)),   %% nord8 #88c0d0
     ?assertEqual("38;2;143;188;187", maps:get(call, P)),    %% nord7 #8fbcbb
-    ?assertEqual("38;2;76;86;106", maps:get(result, P)).    %% nord3 #4c566a
+    ?assertEqual("38;2;76;86;106", maps:get(result, P)),    %% nord3 #4c566a
+    ?assertEqual("38;2;76;86;106", maps:get(stats, P)).     %% nord3 #4c566a
 
 %% With colour forced on, a reply wraps in the frost accent shade. This
 %% would catch a regression to the old bug where SGR sequences lacked

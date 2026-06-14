@@ -30,11 +30,13 @@
 %% `ToolSchemas' is the value of the `tools' field (list of maps), and
 %% `Opts' carries request options.
 %%
-%% Returns `{ok, AssistantMessage, FinishReason}' on success, where
+%% Returns `{ok, AssistantMessage, FinishReason, Usage}' on success, where
 %% `AssistantMessage' is the decoded message map (it may contain
-%% `<<"tool_calls">>'). On failure returns `{error, term()}'.
+%% `<<"tool_calls">>'), and `Usage' is the `usage' object echoed by the
+%% server (token counts) or `undefined' when the server omits it. On
+%% failure returns `{error, term()}'.
 -spec chat([map()], [map()] | undefined, map()) ->
-    {ok, map(), binary()} | {error, term()}.
+    {ok, map(), binary(), map() | undefined} | {error, term()}.
 chat(Messages, ToolSchemas, Opts) ->
     ok = ensure_inets(),
     Url = <<(resolve(base_url, Opts, ?DEFAULT_BASE_URL))/binary,
@@ -113,13 +115,17 @@ api_key(Opts) ->
 
 decode_choice(RespBody) ->
     try
-        case json:decode(RespBody) of
+        Json = json:decode(RespBody),
+        case Json of
             #{<<"error">> := Error} ->
                 {error, {api_error, Error}};
             #{<<"choices">> := [Choice | _]} ->
                 #{<<"message">> := Message} = Choice,
                 FinishReason = maps:get(<<"finish_reason">>, Choice, null),
-                {ok, Message, FinishReason};
+                %% Token counts when the server echoes them (OpenAI/vLLM do;
+                %% some servers omit usage, so default to `undefined').
+                Usage = maps:get(<<"usage">>, Json, undefined),
+                {ok, Message, FinishReason, Usage};
             Other ->
                 {error, {unexpected_response, Other}}
         end

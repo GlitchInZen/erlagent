@@ -65,12 +65,12 @@
 %% @doc Send a chat completion request to an Ollama server.
 %%
 %% Same contract as {@link erlagent_openai:chat/3}: returns
-%% `{ok, AssistantMessage, FinishReason}' on success, where
+%% `{ok, AssistantMessage, FinishReason, Usage}' on success, where
 %% `AssistantMessage' may contain `<<"tool_calls">'. Ollama defaults for
 %% `base_url', `model' and `api_key' are applied, then the request is
 %% delegated to the OpenAI-compatible client.
 -spec chat([map()], [map()] | undefined, map()) ->
-    {ok, map(), binary()} | {error, term()}.
+    {ok, map(), binary(), map() | undefined} | {error, term()}.
 chat(Messages, ToolSchemas, Opts) ->
     Opts1 = Opts#{base_url => resolve_base_url(Opts),
                   model => resolve_model(Opts),

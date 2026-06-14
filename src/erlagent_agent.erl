@@ -25,6 +25,12 @@
 %%   <li>`{request, Iter}' — start of a round</li>
 %%   <li>`{to_llm, Iter, Messages}' — full conversation sent to the model</li>
 %%   <li>`{from_llm, Iter, Message}' — the assistant message returned</li>
+%%   <li>`{stats, Iter, StatsMap}' — per-round timing + token counts:
+%%       `#{elapsed_ms => integer(),
+%%          prompt_tokens => integer() | undefined,
+%%          completion_tokens => integer() | undefined,
+%%          tok_per_sec => float() | undefined}' (the token fields are
+%%       omitted when the server does not echo `usage')</li>
 %%   <li>`{tool_call, Name, Args}' — a tool is about to run (with args)</li>
 %%   <li>`{tool_result, Name, Result}' — the tool's result</li>
 %%   <li>`{final, Content}' — the loop's final answer</li>
@@ -34,7 +40,7 @@
 %%%-------------------------------------------------------------------
 -module(erlagent_agent).
 
--export([run/2, resolve_chat_fun/1]).
+-export([run/2, resolve_chat_fun/1, stats_map/2]).
 
 -define(DEFAULT_SYSTEM, <<"You are a helpful assistant. Use tools when they "
                            "are needed to answer accurately. When you have the "
@@ -50,7 +56,7 @@
     max_iterations => pos_integer(),
     provider => openai | ollama,
     chat_fun := fun(([map()], [map()] | undefined, map()) ->
-                         {ok, map(), binary()} | {error, term()}),
+                         {ok, map(), binary(), map() | undefined} | {error, term()}),
     %% `true' = built-in verbose printer; otherwise a custom sink.
     trace => true | fun((term()) -> ok),
     %% ANSI colour for the built-in printer: `auto' (terminal only) |
@@ -82,7 +88,7 @@ run(Prompt, Opts) ->
 %% `{provider, ...}') selects a built-in backend (`ollama' or `openai',
 %% the default). Exposed for introspection and testing.
 -spec resolve_chat_fun(map()) -> fun(([map()], [map()] | undefined, map()) ->
-    {ok, map(), binary()} | {error, term()}).
+    {ok, map(), binary(), map() | undefined} | {error, term()}).
 resolve_chat_fun(Opts) ->
     case maps:find(chat_fun, Opts) of
         {ok, Fun} when is_function(Fun, 3) ->
@@ -107,13 +113,46 @@ provider(_) ->
 loop(Messages, ToolSchemas, Opts, ChatFun, Iter, MaxIter) ->
     trace(Opts, {request, Iter}),
     trace(Opts, {to_llm, Iter, Messages}),
-    case ChatFun(Messages, ToolSchemas, Opts) of
-        {ok, Message, _FinishReason} ->
+    %% Time the round so we can report tokens/sec alongside the token
+    %% counts the server echoes back in `usage'.
+    {ElapsedUs, ChatResult} =
+        timer:tc(fun() -> ChatFun(Messages, ToolSchemas, Opts) end),
+    case ChatResult of
+        {ok, Message, _FinishReason, Usage} ->
             trace(Opts, {from_llm, Iter, Message}),
+            trace(Opts, {stats, Iter, stats_map(ElapsedUs, Usage)}),
             handle_response(Message, Messages, ToolSchemas, Opts, ChatFun,
                             Iter, MaxIter);
         {error, _} = Error ->
             Error
+    end.
+
+%% Build the `{stats, ...}' trace-event payload from a round's elapsed
+%% time (microseconds, as returned by {@link timer:tc/1}) and the server's
+%% `usage' map. `usage' may be `undefined' (server omitted it) or lack the
+%% token fields — in those cases only `elapsed_ms' is reported, and
+%% `tok_per_sec' is left out rather than dividing by zero. Pure, so it can
+%% be unit-tested without timing.
+-spec stats_map(ElapsedUs :: non_neg_integer(),
+                Usage :: map() | undefined) -> map().
+stats_map(ElapsedUs, Usage) ->
+    ElapsedMs = ElapsedUs div 1000,
+    case Usage of
+        #{<<"completion_tokens">> := CompTok} when is_integer(CompTok) ->
+            PromptTok = maps:get(<<"prompt_tokens">>, Usage, undefined),
+            %% Rate uses full microsecond precision so a sub-millisecond
+            %% round still yields a (large) figure; only a true zero
+            %% elapsed is left undefined (avoids dividing by zero).
+            Tps = case ElapsedUs > 0 of
+                true  -> CompTok / (ElapsedUs / 1_000_000);
+                false -> undefined
+            end,
+            #{elapsed_ms => ElapsedMs,
+              prompt_tokens => PromptTok,
+              completion_tokens => CompTok,
+              tok_per_sec => Tps};
+        _ ->
+            #{elapsed_ms => ElapsedMs}
     end.
 
 handle_response(Message, Messages, ToolSchemas, Opts, ChatFun, Iter, MaxIter) ->
