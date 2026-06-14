@@ -62,6 +62,72 @@ maybe_trace_test_() ->
               erlagent_tui:maybe_trace({final, <<"done">>}) end))}].
 
 %%%===================================================================
+%% print_result — never drop a result silently
+%%===================================================================
+%%
+%% Regression tests for the "nothing happens after a prompt" bug: the REPL
+%% used to print only a non-empty reply and drop every other outcome with
+%% `_ -> ok'. print_result/1 must surface each case below so the user is
+%% never left staring at a blank prompt.
+
+print_result_test_() ->
+    [{"non-empty reply is printed",
+      fun() ->
+          Out = capture(fun() ->
+              erlagent_tui:print_result({ok, <<"hello there">>})
+          end),
+          ?assert(binary:match(Out, <<"hello there">>) =/= nomatch)
+      end},
+     {"max_iterations_reached is surfaced, not swallowed",
+      fun() ->
+          Out = capture(fun() ->
+              erlagent_tui:print_result({error, {max_iterations_reached, 25}})
+          end),
+          ?assert(binary:match(Out, <<"25">>) =/= nomatch),
+          ?assert(binary:match(Out, <<"tool-call rounds">>) =/= nomatch)
+      end},
+     {"LLM HTTP error is surfaced with the status",
+      fun() ->
+          Out = capture(fun() ->
+              erlagent_tui:print_result({error, {http, 429, <<"{}">>}})
+          end),
+          ?assert(binary:match(Out, <<"HTTP 429">>) =/= nomatch)
+      end},
+     {"LLM request failure is surfaced",
+      fun() ->
+          Out = capture(fun() ->
+              erlagent_tui:print_result({error, {request_failed, econnrefused}})
+          end),
+          ?assert(binary:match(Out, <<"LLM request failed">>) =/= nomatch)
+      end},
+     {"LLM API error surfaces the message",
+      fun() ->
+          Err = #{<<"message">> => <<"invalid_api_key">>},
+          Out = capture(fun() ->
+              erlagent_tui:print_result({error, {api_error, Err}})
+          end),
+          ?assert(binary:match(Out, <<"invalid_api_key">>) =/= nomatch)
+      end},
+     {"null content is surfaced, not swallowed",
+      fun() ->
+          Out = capture(fun() -> erlagent_tui:print_result({ok, null}) end),
+          ?assert(binary:match(Out, <<"no content">>) =/= nomatch)
+      end},
+     {"empty reply is surfaced, not swallowed",
+      fun() ->
+          Out = capture(fun() -> erlagent_tui:print_result({ok, <<>>}) end),
+          ?assert(binary:match(Out, <<"no reply">>) =/= nomatch)
+      end},
+     {"unknown error reason still prints something",
+      fun() ->
+          Out = capture(fun() ->
+              erlagent_tui:print_result({error, {something_unexpected, 7}})
+          end),
+          ?assert(binary:match(Out, <<"error">>) =/= nomatch),
+          ?assert(binary:match(Out, <<"something_unexpected">>) =/= nomatch)
+      end}].
+
+%%%===================================================================
 %% Palette assertions
 %%%===================================================================
 
@@ -73,7 +139,8 @@ palette_is_nord_truecolor_test() ->
     ?assertEqual("38;2;129;161;193", maps:get(prompt, P)),  %% nord9 #81a1c1
     ?assertEqual("38;2;136;192;208", maps:get(reply, P)),   %% nord8 #88c0d0
     ?assertEqual("38;2;143;188;187", maps:get(call, P)),    %% nord7 #8fbcbb
-    ?assertEqual("38;2;76;86;106", maps:get(result, P)).    %% nord3 #4c566a
+    ?assertEqual("38;2;76;86;106", maps:get(result, P)),    %% nord3 #4c566a
+    ?assertEqual("38;2;191;97;106", maps:get(notice, P)).   %% nord11 #bf616a
 
 %% With colour forced on, a reply wraps in the frost accent shade. This
 %% would catch a regression to the old bug where SGR sequences lacked

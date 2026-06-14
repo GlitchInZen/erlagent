@@ -9,7 +9,7 @@
 %%
 %% == Palette ==
 %%
-%% Four Nord shades carry the `dark-nord' look while giving the eye a
+%% Five Nord shades carry the `dark-nord' look while giving the eye a
 %% visual hierarchy. Each role maps to the colour `dark-nord' uses for
 %% the same concept, so the REPL reads consistently with a pi session:
 %%
@@ -24,6 +24,8 @@
 %%       <td>`nord7'</td><td>tool calls</td></tr>
 %%   <tr><td>slate</td><td>`38;2;76;86;106'</td><td>`#4c566a'</td>
 %%       <td>`nord3'</td><td>tool results (recede)</td></tr>
+%%   <tr><td>red</td><td>`38;2;191;97;106'</td><td>`#bf616a'</td>
+%%       <td>`nord11'</td><td>errors / diagnostics (notice)</td></tr>
 %% </table>
 %%
 %% Colours are gated by {@link erlagent_trace:color_on/1}'s `auto' rule —
@@ -48,7 +50,7 @@
 %%%-------------------------------------------------------------------
 -module(erlagent_tui).
 
--export([start/0, maybe_trace/1, palette/0]).
+-export([start/0, maybe_trace/1, palette/0, print_result/1]).
 
 -define(BANNER, "erlagent chat - type a message and press Enter. "
                  "q or Ctrl-D to quit.\n\n").
@@ -56,7 +58,8 @@
 %% @doc The Nord palette as a map of role → SGR code (24-bit truecolor).
 %% Each role uses the `dark-nord' colour for the same concept:
 %% `reply' = accent (nord8), `prompt' = list-bullet blue (nord9),
-%% `call' = code teal (nord7), `result' = toolOutput slate (nord3).
+%% `call' = code teal (nord7), `result' = toolOutput slate (nord3),
+%% `notice' = error red (nord11).
 %% Exposed so the codes are documented and testable.
 -spec palette() -> #{atom() => string()}.
 palette() ->
@@ -64,7 +67,8 @@ palette() ->
         prompt => "38;2;129;161;193",  %% nord9  #81a1c1
         reply  => "38;2;136;192;208",  %% nord8  #88c0d0  (accent)
         call   => "38;2;143;188;187",  %% nord7  #8fbcbb
-        result => "38;2;76;86;106"     %% nord3  #4c566a  (toolOutput)
+        result => "38;2;76;86;106",    %% nord3  #4c566a  (toolOutput)
+        notice => "38;2;191;97;106"    %% nord11 #bf616a  (error/diagnostic)
     }.
 
 %% @doc Enter the chat loop. Reads prompts from `standard_io' until the
@@ -86,17 +90,59 @@ loop() ->
                 [] -> loop();
                 "q" -> ok;
                 Prompt ->
-                    case erlagent:chat(Prompt, #{trace => fun maybe_trace/1}) of
-                        {ok, Reply} when is_binary(Reply), Reply =/= <<>> ->
-                            io:nl(),
-                            io:put_chars(paint(reply, Reply)),
-                            io:nl(), io:nl();
-                        _ ->
-                            ok
-                    end,
+                    print_result(
+                        erlagent:chat(Prompt, #{trace => fun maybe_trace/1})),
                     loop()
             end
     end.
+
+%% @doc Print the outcome of a {@link erlagent:chat/2} call. A non-empty
+%% reply is shown in the `reply' shade; an error or an empty/null reply
+%% is surfaced in the `notice' shade instead of being dropped silently.
+%%
+%% This is the fix for the "nothing happens after a prompt" symptom: the
+%% REPL used to swallow every non-success result (max-iterations reached,
+%% LLM HTTP/network errors, empty model output) with a bare `_ -> ok',
+%% leaving the user staring at a blank prompt. Extracted from the loop so
+%% it is unit-testable without touching stdin.
+-spec print_result({ok, binary() | null} | {error, term()}) -> ok.
+print_result({ok, Reply}) when is_binary(Reply), Reply =/= <<>> ->
+    io:nl(),
+    io:put_chars(paint(reply, Reply)),
+    io:nl(), io:nl();
+print_result({ok, null}) ->
+    print_notice("(no reply: the model returned no content)");
+print_result({ok, Other}) ->
+    print_notice(io_lib:format("(no reply: ~p)", [Other]));
+print_result({error, Reason}) ->
+    print_notice(format_error(Reason)).
+
+%% @doc Render an agent error reason as a short, human-readable line.
+%% Covers the structured reasons produced by {@link erlagent_agent}
+%% (max iterations), {@link erlagent_openai}/{@link erlagent_ollama}
+%% (HTTP/network/API/JSON), and anything else via its term.
+-spec format_error(term()) -> iodata().
+format_error({max_iterations_reached, N}) ->
+    io_lib:format("(agent stopped after ~b tool-call rounds "
+                   "without a final answer; a tool may be failing)", [N]);
+format_error({http, Status, _Body}) ->
+    io_lib:format("(LLM request failed: HTTP ~b)", [Status]);
+format_error({request_failed, Reason}) ->
+    io_lib:format("(LLM request failed: ~p)", [Reason]);
+format_error({api_error, Error}) when is_map(Error) ->
+    Msg = maps:get(<<"message">>, Error, <<"unknown API error">>),
+    io_lib:format("(LLM API error: ~ts)", [Msg]);
+format_error({bad_json, _Body}) ->
+    "(LLM returned a response that was not valid JSON)";
+format_error({unexpected_response, Other}) ->
+    io_lib:format("(LLM returned an unexpected response: ~p)", [Other]);
+format_error(Reason) ->
+    io_lib:format("(error: ~p)", [Reason]).
+
+%% Print a diagnostic line in the `notice' shade, on its own paragraph.
+-spec print_notice(iodata()) -> ok.
+print_notice(Io) ->
+    io:put_chars([paint(notice, Io), "\n\n"]).
 
 %% @doc Trace sink for {@link erlagent:chat/2}. Formats tool calls and
 %% results in plain via {@link erlagent_trace:format/1} (the structure,
