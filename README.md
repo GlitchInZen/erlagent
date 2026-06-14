@@ -121,6 +121,7 @@ API
 | `max_iterations` | Cap on tool-call rounds (default 8). |
 | `api_key`, `base_url`, `temperature`, `max_tokens` | Forwarded to OpenAI. |
 | `trace` | `true` for the built-in verbose printer, or `fun(Event) -> ok` to observe the loop. |
+| `trace_color` | `auto` \| `true` \| `false` — ANSI colour for the built-in printer (`auto` = terminal only). |
 | `chat_fun` | Override the LLM call (used by tests). |
 
 ### Architecture
@@ -312,7 +313,14 @@ result), skill loads, and the final answer:
 ```
 
 Skill reads (the `read_skill` tool) are tagged `[skill]` so they stand
-out. For a custom sink, pass `trace => fun(Event) -> ok end`; the loop
+out. In a terminal each event type is also colourised — round headers
+(bold cyan), `-> LLM` (blue), `<- LLM` (green), `[tool]` (yellow),
+`[skill]` (magenta), `[final]` (bold). Colour is automatic and safe:
+`auto` (the default) colours only when stdout is a real terminal, so
+escape codes never leak into pipes, redirects, or captured output.
+Override with `trace_color => true | false`.
+
+For a custom sink, pass `trace => fun(Event) -> ok end`; the loop
 emits these events, in order each round:
 
 | Event | Meaning |

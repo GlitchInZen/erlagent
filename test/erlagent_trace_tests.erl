@@ -10,6 +10,8 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+-define(ESC, 27).
+
 request_test() ->
     Out = b(erlagent_trace:format({request, 2})),
     ?assert(binary:match(Out, <<"=== Round 2 ===">>) =/= nomatch).
@@ -55,6 +57,71 @@ final_test() ->
 
 legacy_tool_calls_is_empty_test() ->
     ?assertEqual(<<>>, b(erlagent_trace:format({tool_calls, [<<"x">>]}))).
+
+%%%===================================================================
+%%% Colour: format/1 is always plain; format/2 with true inserts ANSI.
+%%%===================================================================
+
+plain_has_no_escapes_test() ->
+    %% The public format/1 never emits ANSI bytes, even for tool/skill.
+    Out = b(erlagent_trace:format({tool_call, <<"read_skill">>,
+                                   #{<<"skill">> => <<"x">>}})),
+    ?assertEqual(nomatch, binary:match(Out, <<?ESC>>)),
+    ?assertEqual(nomatch, binary:match(
+        b(erlagent_trace:format({request, 0})), <<?ESC>>)).
+
+colored_tool_call_test() ->
+    Out = b(erlagent_trace:format(
+        {tool_call, <<"current_time">>, #{}}, true)),
+    %% An ANSI escape is present, the plain text is still readable, and
+    %% the tool tag uses yellow (33).
+    ?assert(binary:match(Out, <<?ESC>>) =/= nomatch),
+    ?assert(binary:match(Out, <<"current_time">>) =/= nomatch),
+    ?assert(binary:match(Out, <<"33">>) =/= nomatch).
+
+colored_skill_call_test() ->
+    Out = b(erlagent_trace:format(
+        {tool_call, <<"read_skill">>, #{<<"skill">> => <<"x">>}}, true)),
+    %% read_skill is tagged with the skill colour (magenta = 35).
+    ?assert(binary:match(Out, <<"35">>) =/= nomatch),
+    ?assert(binary:match(Out, <<"read_skill">>) =/= nomatch).
+
+colored_round_header_test() ->
+    Out = b(erlagent_trace:format({request, 2}, true)),
+    %% Bold cyan is SGR "1;36".
+    ?assert(binary:match(Out, <<"1;36">>) =/= nomatch),
+    ?assert(binary:match(Out, <<"=== Round 2 ===">>) =/= nomatch).
+
+color_on_modes_test() ->
+    ?assertEqual(true, erlagent_trace:color_on(true)),
+    ?assertEqual(false, erlagent_trace:color_on(false)),
+    %% auto resolves to a boolean (value depends on the test runner's
+    %% stdout; we only assert the type, not the value).
+    ?assert(is_boolean(erlagent_trace:color_on(auto))).
+
+%%%===================================================================
+%%% wrap/2,3 — public SGR helper for callers like the chat REPL
+%%%===================================================================
+
+wrap_explicit_off_is_plain_test() ->
+    Out = b(erlagent_trace:wrap("32", <<"hi">>, false)),
+    ?assertEqual(<<"hi">>, Out).
+
+wrap_explicit_on_wraps_with_reset_test() ->
+    Out = b(erlagent_trace:wrap("32", <<"hi">>, true)),
+    %% SGR open + content + SGR reset, properly terminated with `m'.
+    ?assertEqual(<<27, "[32m", "hi", 27, "[0m">>, Out).
+
+wrap_auto_resolves_tty_test() ->
+    %% wrap/2 delegates to color_on(auto); under eunit (captured stdout)
+    %% it resolves to false, so output is plain.
+    Out = b(erlagent_trace:wrap("36", "> ")),
+    ?assertEqual(<<"> ">>, Out).
+
+wrap_preserves_iodata_test() ->
+    %% Multi-part iodata round-trips intact through the colour wrapper.
+    Out = b(erlagent_trace:wrap("1", [<<"a">>, $b, ["c"]], true)),
+    ?assert(binary:match(Out, <<"abc">>) =/= nomatch).
 
 %%%===================================================================
 %%% Helpers

@@ -30,7 +30,8 @@ all_test_() ->
       fun skill_in_system_prompt/0,
       fun read_skill_tool_call/0,
       fun verbose_trace_events/0,
-      fun trace_true_prints/0]}.
+      fun trace_true_prints/0,
+      fun trace_color_forced/0]}.
 
 setup_tools() ->
     {ok, ToolsPid} = erlagent_tools:start_link(),
@@ -345,6 +346,23 @@ trace_true_prints() ->
     ?assert(binary:match(Output, <<"what time is it?">>) =/= nomatch),
     ?assert(binary:match(Output, <<"[tool] current_time">>) =/= nomatch),
     ?assert(binary:match(Output, <<"[final] The answer">>) =/= nomatch).
+
+trace_color_forced() ->
+    %% `trace_color => true' forces ANSI colour even though the test's
+    %% stdout is captured (auto would see a pipe and stay plain).
+    Script = [{ok, #{<<"role">> => <<"assistant">>,
+                     <<"content">> => <<"colored">>}, <<"stop">>}],
+    Output = capture(fun() ->
+        erlagent_agent:run(<<"hi">>,
+                           #{chat_fun => scripted(Script),
+                             trace => true,
+                             trace_color => true})
+    end),
+    ?assert(binary:match(Output, <<27>>) =/= nomatch),
+    %% Plain text is still readable alongside the escapes (the colour
+    %% tag and the content are wrapped separately).
+    ?assert(binary:match(Output, <<"[final]">>) =/= nomatch),
+    ?assert(binary:match(Output, <<"colored">>) =/= nomatch).
 
 %%%===================================================================
 %%% Helpers

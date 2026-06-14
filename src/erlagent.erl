@@ -27,7 +27,10 @@
 %%   <li>`max_iterations' - cap on tool-call rounds (default 8)</li>
 %%   <li>`api_key', `base_url', `temperature', `max_tokens' - forwarded
 %%       to the OpenAI client</li>
-%%   <li>`trace' - `fun(Event) -> ok' to observe the loop</li>
+%%   <li>`trace' - `true' for the built-in verbose printer, or
+%%       `fun(Event) -> ok' to observe the loop</li>
+%%   <li>`trace_color' - ANSI colour for the verbose printer:
+%%       `auto' (terminal only, default) | `true' | `false'</li>
 %% </ul>
 %% @end
 %%%-------------------------------------------------------------------

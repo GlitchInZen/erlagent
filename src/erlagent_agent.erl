@@ -52,7 +52,10 @@
     chat_fun := fun(([map()], [map()] | undefined, map()) ->
                          {ok, map(), binary()} | {error, term()}),
     %% `true' = built-in verbose printer; otherwise a custom sink.
-    trace => true | fun((term()) -> ok)
+    trace => true | fun((term()) -> ok),
+    %% ANSI colour for the built-in printer: `auto' (terminal only) |
+    %% `true' | `false'. Ignored for a custom trace fun.
+    trace_color => auto | true | false
 }.
 
 %% @doc Run the agent loop on a user prompt.
@@ -208,6 +211,10 @@ is_read_skill_ref(_) -> false.
 
 %% `trace => true' selects the built-in verbose printer ({@link erlagent_trace});
 %% `trace => fun(E) -> ok end' uses a custom sink; otherwise tracing is off.
-trace(#{trace := true}, Event) -> erlagent_trace:print(Event);
+%% `trace_color' (auto | true | false) gates ANSI colour for the built-in
+%% printer; `auto' colours only when stdout is a terminal.
+trace(#{trace := true} = Opts, Event) ->
+    Mode = maps:get(trace_color, Opts, auto),
+    erlagent_trace:print(Event, Mode);
 trace(#{trace := Fun}, Event) when is_function(Fun, 1) -> Fun(Event);
 trace(_, _) -> ok.
